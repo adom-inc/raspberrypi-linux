@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
 obj-$(CONFIG_CAN_MCP251XFD) += mcp251xfd.o
+ccflags-y += -DCONFIG_CAN_MCP251XFD_SANITY=1
 
 mcp251xfd-objs :=
 mcp251xfd-objs += mcp251xfd-chip-fifo.o

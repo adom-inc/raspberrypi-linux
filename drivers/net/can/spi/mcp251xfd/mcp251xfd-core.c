@@ -1872,7 +1872,7 @@ mcp251xfd_register_done(const struct mcp251xfd_priv *priv)
 	clk_rate = clk_get_rate(priv->clk);
 
 	netdev_info(priv->ndev,
-		    "%s rev%lu.%lu (%cRX_INT %cPLL %cMAB_NO_WARN %cCRC_REG %cCRC_RX %cCRC_TX %cECC %cHD o:%lu.%02luMHz c:%u.%02uMHz m:%u.%02uMHz rs:%u.%02uMHz es:%u.%02uMHz rf:%u.%02uMHz ef:%u.%02uMHz) successfully initialized.\n",
+		    "%s rev%lu.%lu (%cRX_INT %cPLL %cMAB_NO_WARN %cCRC_REG %cCRC_RX %cCRC_TX %cECC %cHD o:%lu.%02luMHz c:%u.%02uMHz m:%u.%02uMHz rs:%u.%02uMHz es:%u.%02uMHz rf:%u.%02uMHz ef:%u.%02uMHz, sanity=%c) successfully initialized.\n",
 		    mcp251xfd_get_model_str(priv),
 		    FIELD_GET(MCP251XFD_REG_DEVID_ID_MASK, dev_id),
 		    FIELD_GET(MCP251XFD_REG_DEVID_REV_MASK, dev_id),
@@ -1897,7 +1897,8 @@ mcp251xfd_register_done(const struct mcp251xfd_priv *priv)
 		    priv->spi_max_speed_hz_fast / 1000000,
 		    priv->spi_max_speed_hz_fast % 1000000 / 1000 / 10,
 		    effective_speed_hz_fast / 1000000,
-		    effective_speed_hz_fast % 1000000 / 1000 / 10);
+		    effective_speed_hz_fast % 1000000 / 1000 / 10,
+		    IS_ENABLED(CONFIG_CAN_MCP251XFD_SANITY) ? 'y' : 'n');
 
 	return 0;
 }
