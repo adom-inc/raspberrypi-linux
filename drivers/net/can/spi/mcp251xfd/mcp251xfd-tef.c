@@ -174,6 +174,36 @@ mcp251xfd_get_tef_len(struct mcp251xfd_priv *priv, u8 *len_p)
 	    mcp251xfd_get_tx_free(tx_ring) == 0)
 		len = tx_ring->obj_num;
 
+	/* Also here erratum DS80000789E 6.: The FIFOCI bits may be
+	 * corrupted in the other direction, i.e. indicating an empty
+	 * TX-FIFO (chip's head == tail) while the TX ring is only
+	 * partially occupied. Cross-check against TEFSTA: if the chip
+	 * reports the TEF as not empty, len == 0 is provably wrong.
+	 *
+	 * Recover by reading up to the number of in-flight frames.
+	 * The sequence number check in mcp251xfd_handle_tefif_one()
+	 * stops processing with -EBADMSG at the first object beyond
+	 * the TEF's real fill level, so overshooting is safe.
+	 */
+	if (len == 0 && mcp251xfd_get_tx_free(tx_ring) != tx_ring->obj_num) {
+		u32 tef_sta;
+
+		err = regmap_read(priv->map_reg, MCP251XFD_REG_TEFSTA,
+				  &tef_sta);
+		if (err)
+			return err;
+
+		if (tef_sta & MCP251XFD_REG_TEFSTA_TEFNEIF) {
+			len = tx_ring->head - priv->tef->tail;
+
+			if (net_ratelimit())
+				netdev_info(priv->ndev,
+					    "TEF: FIFOCI len=0 recovered to len=%u (FIFOSTA=0x%08x TEFSTA=0x%08x tx head=%u tef tail=%u)\n",
+					    len, fifo_sta, tef_sta,
+					    tx_ring->head, priv->tef->tail);
+		}
+	}
+
 	*len_p = len;
 
 	return 0;
@@ -218,19 +248,49 @@ int mcp251xfd_handle_tefif(struct mcp251xfd_priv *priv)
 	int err, i;
 
 	err = mcp251xfd_get_tef_len(priv, &len);
-	if (err)
+	if (err) {
+		netdev_err(priv->ndev,
+			   "TEF: get_tef_len failed: %pe\n", ERR_PTR(err));
 		return err;
+	}
+
+	if (!len) {
+		u32 tefsta = 0;
+
+		regmap_read(priv->map_reg, MCP251XFD_REG_TEFSTA, &tefsta);
+		if (tefsta & MCP251XFD_REG_TEFSTA_TEFNEIF) {
+			/* recovery in get_tef_len() should have caught this */
+			if (net_ratelimit())
+				netdev_err(priv->ndev,
+					   "TEF: len=0 but TEF not empty, recovery missed: TEFSTA=0x%08x tx head=%u tail=%u free=%u\n",
+					   tefsta, priv->tx->head, priv->tx->tail,
+					   mcp251xfd_get_tx_free(priv->tx));
+		} else {
+			netdev_dbg(priv->ndev,
+				   "TEF: stale TEFIF, TEF empty (TEFSTA=0x%08x)\n",
+				   tefsta);
+		}
+		return 0;
+	}
 
 	tef_tail = mcp251xfd_get_tef_tail(priv);
 	l = mcp251xfd_get_tef_linear_len(priv, len);
 	err = mcp251xfd_tef_obj_read(priv, hw_tef_obj, tef_tail, l);
-	if (err)
+	if (err) {
+		netdev_err(priv->ndev,
+			   "TEF: obj_read(tail=%u, l=%u) failed: %pe\n",
+			   tef_tail, l, ERR_PTR(err));
 		return err;
+	}
 
 	if (l < len) {
 		err = mcp251xfd_tef_obj_read(priv, &hw_tef_obj[l], 0, len - l);
-		if (err)
+		if (err) {
+			netdev_err(priv->ndev,
+				   "TEF: wrap obj_read(len-l=%u) failed: %pe\n",
+				   len - l, ERR_PTR(err));
 			return err;
+		}
 	}
 
 	for (i = 0; i < len; i++) {
@@ -242,10 +302,20 @@ int mcp251xfd_handle_tefif(struct mcp251xfd_priv *priv)
 		 * doesn't match our tef_tail. Don't process any
 		 * further and mark processed frames as good.
 		 */
-		if (err == -EBADMSG)
+		if (err == -EBADMSG) {
+			if (net_ratelimit())
+				netdev_info(priv->ndev,
+					    "TEF: seq mismatch at i=%d/%u, trimming\n",
+					    i, len);
 			goto out_netif_wake_queue;
-		if (err)
+		}
+		if (err) {
+			netdev_err(priv->ndev,
+				   "TEF: handle_tefif_one(i=%d/%u) failed: %pe (flags=0x%08x seq-field)\n",
+				   i, len, ERR_PTR(err),
+				   le32_to_cpu(hw_tef_obj[i].flags));
 			return err;
+		}
 
 		total_frame_len += frame_len;
 	}
@@ -271,15 +341,23 @@ out_netif_wake_queue:
 		offset = ARRAY_SIZE(ring->uinc_xfer) - len;
 		err = spi_sync_transfer(priv->spi,
 					ring->uinc_xfer + offset, len);
-		if (err)
+		if (err) {
+			netdev_err(priv->ndev,
+				   "TEF: uinc spi_sync_transfer(len=%u, offset=%d) failed: %pe\n",
+				   len, offset, ERR_PTR(err));
 			return err;
+		}
 
 		tx_ring->tail += len;
 		netdev_completed_queue(priv->ndev, len, total_frame_len);
 
 		err = mcp251xfd_check_tef_tail(priv);
-		if (err)
+		if (err) {
+			netdev_err(priv->ndev,
+				   "TEF: check_tef_tail failed: %pe (head=%u tail=%u)\n",
+				   ERR_PTR(err), ring->head, ring->tail);
 			return err;
+		}
 	}
 
 	mcp251xfd_ecc_tefif_successful(priv);
