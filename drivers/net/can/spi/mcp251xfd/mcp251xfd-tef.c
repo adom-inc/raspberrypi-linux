@@ -171,8 +171,10 @@ mcp251xfd_get_tef_len(struct mcp251xfd_priv *priv, u8 *len_p)
 	 * - No free buffers in the TX ring.
 	 */
 	if (len == 0 && mcp251xfd_tx_fifo_sta_less_than_half_full(fifo_sta) &&
-	    mcp251xfd_get_tx_free(tx_ring) == 0)
+	    mcp251xfd_get_tx_free(tx_ring) == 0) {
 		len = tx_ring->obj_num;
+		priv->stats_tef_full_recover++;
+	}
 
 	/* Also here erratum DS80000789E 6.: The FIFOCI bits may be
 	 * corrupted in the other direction, i.e. indicating an empty
@@ -195,6 +197,7 @@ mcp251xfd_get_tef_len(struct mcp251xfd_priv *priv, u8 *len_p)
 
 		if (tef_sta & MCP251XFD_REG_TEFSTA_TEFNEIF) {
 			len = tx_ring->head - priv->tef->tail;
+			priv->stats_tef_fifoci_recover++;
 
 			if (net_ratelimit())
 				netdev_info(priv->ndev,
@@ -257,7 +260,13 @@ int mcp251xfd_handle_tefif(struct mcp251xfd_priv *priv)
 	if (!len) {
 		u32 tefsta = 0;
 
-		regmap_read(priv->map_reg, MCP251XFD_REG_TEFSTA, &tefsta);
+		err = regmap_read(priv->map_reg, MCP251XFD_REG_TEFSTA, &tefsta);
+		if (err) {
+			netdev_err(priv->ndev,
+				   "failed to read TEFSTA after TEF len was 0: %pe\n", ERR_PTR(err));
+			return err;
+		}
+
 		if (tefsta & MCP251XFD_REG_TEFSTA_TEFNEIF) {
 			/* recovery in get_tef_len() should have caught this */
 			if (net_ratelimit())
@@ -303,10 +312,7 @@ int mcp251xfd_handle_tefif(struct mcp251xfd_priv *priv)
 		 * further and mark processed frames as good.
 		 */
 		if (err == -EBADMSG) {
-			if (net_ratelimit())
-				netdev_info(priv->ndev,
-					    "TEF: seq mismatch at i=%d/%u, trimming\n",
-					    i, len);
+			priv->stats_tef_seq_trim++;
 			goto out_netif_wake_queue;
 		}
 		if (err) {

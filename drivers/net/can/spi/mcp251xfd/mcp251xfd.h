@@ -670,6 +670,11 @@ struct mcp251xfd_priv {
 
 	struct mcp251xfd_devtype_data devtype_data;
 	struct can_berr_counter bec;
+
+	/* TEF erratum DS80000789E 6. instrumentation */
+	u64 stats_tef_full_recover;	/* existing workaround: full ring, FIFOSTA empty/half-full lie */
+	u64 stats_tef_fifoci_recover;	/* new: partial ring, FIFOCI len=0 vs TEFSTA not-empty */
+	u64 stats_tef_seq_trim;		/* -EBADMSG trims (overshoot protection engaged) */
 };
 
 #define MCP251XFD_IS(_model) \

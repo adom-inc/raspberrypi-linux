@@ -116,6 +116,45 @@ static int mcp251xfd_ring_set_coalesce(struct net_device *ndev,
 	return 0;
 }
 
+static const char mcp251xfd_gstrings_stats[][ETH_GSTRING_LEN] = {
+	"tef_full_recover",
+	"tef_fifoci_recover",
+	"tef_seq_trim",
+};
+
+static void
+mcp251xfd_ethtool_get_strings(struct net_device *ndev, u32 sset, u8 *data)
+{
+	switch (sset) {
+	case ETH_SS_STATS:
+		memcpy(data, mcp251xfd_gstrings_stats,
+		       sizeof(mcp251xfd_gstrings_stats));
+		break;
+	}
+}
+
+static int
+mcp251xfd_ethtool_get_sset_count(struct net_device *ndev, int sset)
+{
+	switch (sset) {
+	case ETH_SS_STATS:
+		return ARRAY_SIZE(mcp251xfd_gstrings_stats);
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+static void
+mcp251xfd_ethtool_get_stats(struct net_device *ndev,
+			    struct ethtool_stats *stats, u64 *data)
+{
+	struct mcp251xfd_priv *priv = netdev_priv(ndev);
+
+	data[0] = priv->stats_tef_full_recover;
+	data[1] = priv->stats_tef_fifoci_recover;
+	data[2] = priv->stats_tef_seq_trim;
+}
+
 static const struct ethtool_ops mcp251xfd_ethtool_ops = {
 	.supported_coalesce_params = ETHTOOL_COALESCE_RX_USECS_IRQ |
 		ETHTOOL_COALESCE_RX_MAX_FRAMES_IRQ |
@@ -126,6 +165,9 @@ static const struct ethtool_ops mcp251xfd_ethtool_ops = {
 	.get_coalesce = mcp251xfd_ring_get_coalesce,
 	.set_coalesce = mcp251xfd_ring_set_coalesce,
 	.get_ts_info = can_ethtool_op_get_ts_info_hwts,
+	.get_strings		= mcp251xfd_ethtool_get_strings,
+	.get_sset_count		= mcp251xfd_ethtool_get_sset_count,
+	.get_ethtool_stats	= mcp251xfd_ethtool_get_stats,
 };
 
 void mcp251xfd_ethtool_init(struct mcp251xfd_priv *priv)
